@@ -5,6 +5,7 @@ import logging
 import asyncio
 import re
 import httpx
+import html
 from datetime import timezone, timedelta
 from telegram import Update
 from telegram.constants import ParseMode
@@ -32,21 +33,23 @@ RE_MSG = re.compile(r"#MSG_(\d+)")
 # -------------------------------------------------------------------------
 # 2. Network Security: Tor Verification
 # -------------------------------------------------------------------------
-async def verify_tor_connection():
-    logger.info("Verifying Tor tunnel integrity (DNS over Tor)...")
-    for attempt in range(1, 11):
+async def verify_tor_connection(max_retries=10, delay=5):
+    logger.info("Initializing Tor connection check...")
+    for attempt in range(1, max_retries + 1):
         try:
+            # Use a fresh client for each check to avoid connection reuse issues during bootstrap
             async with httpx.AsyncClient(proxy=TOR_PROXY, timeout=10.0) as client:
-                res = await client.get("https://check.torproject.org/api/ip")
-                res.raise_for_status()
-                if res.json().get("IsTor"):
-                    logger.info(f"✅ Tunnel verified. Exit Node IP: {res.json().get('IP')}")
+                response = await client.get("https://check.torproject.org/api/ip")
+                response.raise_for_status()
+                if response.json().get("IsTor"):
+                    logger.info(f"✅ Tor tunnel active. Exit Node: {response.json().get('IP')}")
                     return True
-        except Exception:
-            pass
-        time.sleep(3)
+        except Exception as e:
+            logger.warning(f"⏳ Waiting for Tor (Attempt {attempt}/{max_retries})...")
+        
+        # ✅ FIXED: Use non-blocking sleep
+        await asyncio.sleep(delay)
     return False
-
 # -------------------------------------------------------------------------
 # 3. Core Relay Logic (Strict Concurrency & Isolation)
 # -------------------------------------------------------------------------
@@ -63,6 +66,9 @@ async def handle_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Calculate exact UTC+8 time
     timestamp = msg.date.astimezone(BJ_TIMEZONE).strftime('%Y-%m-%d %H:%M:%S')
+
+    # Escape the text sent by the user to prevent breaking the HTML structure (< to &lt;)
+    safe_payload = html.escape(payload_text)
 
     # --- SCENARIO A: ADMIN REPLYING ---
     if user.id == ADMIN_ID:
@@ -82,7 +88,7 @@ async def handle_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"<b>Ref MsgID:</b> <code>#MSG_{ref_msg_id}</code>\n"
                     f"<b>Reply Time:</b> <code>{timestamp}</code>\n"
                     f"━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"{payload_text}"
+                    f"{safe_payload}"
                 )
 
                 try:
@@ -90,18 +96,21 @@ async def handle_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         await context.bot.send_photo(chat_id=target_uid, photo=msg.photo[-1].file_id, caption=outbound_msg, parse_mode=ParseMode.HTML)
                     else:
                         await context.bot.send_message(chat_id=target_uid, text=outbound_msg, parse_mode=ParseMode.HTML)
-                    #await msg.reply_text("✅ Logged.", disable_notification=True)
                 except Exception as e:
-                    await msg.reply_text(f"❌ Delivery Failed: {e}")
+                    if "parse entities" in str(e).lower():
+                        await msg.reply_text("⚠️ System: Message rejected. Special characters (like < >) break the secure layout. Please use normal text.")
+                    else:
+                        logger.error(f"Inbound routing failed to UID {target_uid}. Error: {e}")
+                        await msg.reply_text("❌ System Error: Delivery failed. Check server logs.")
             else:
-                await msg.reply_text("⚠️ Error: Missing #UID_ tag. Chain of custody broken.")
+                await msg.reply_text("⚠️ Error: Target #UID_ not found in the reference log.")
         else:
             await msg.reply_text("💡 System: You must 'Reply' to a log block to route the message.")
-
     # --- SCENARIO B: USER SENDING ---
     else:
-        full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
-        username = f"@{user.username}" if user.username else "N/A"
+        # Escape the name and username
+        full_name = html.escape(f"{user.first_name or ''} {user.last_name or ''}".strip())
+        username = html.escape(f"@{user.username}" if user.username else "N/A")
 
         # Format Output
         inbound_msg = (
@@ -111,7 +120,7 @@ async def handle_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"<b>MsgID:</b> <code>#MSG_{msg_id}</code>\n"
             f"<b>Time:</b> <code>{timestamp}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"{payload_text}"
+            f"{safe_payload}"
         )
 
         try:
@@ -120,8 +129,11 @@ async def handle_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 await context.bot.send_message(chat_id=ADMIN_ID, text=inbound_msg, parse_mode=ParseMode.HTML)
         except Exception as e:
-            logger.error(f"Routing Error for UID {user.id}: {e}")
-
+            if "parse entities" in str(e).lower():
+                await msg.reply_text("⚠️ Security Notice: To protect system integrity, special code symbols (like < >) are not allowed. Please send standard text or photos.")
+            else:
+                logger.error(f"Routing Error for UID {user.id}: {e}")
+                await msg.reply_text("❌ System Error: Message could not be sent. Please try again later.")
 # -------------------------------------------------------------------------
 # 4. Initialization
 # -------------------------------------------------------------------------

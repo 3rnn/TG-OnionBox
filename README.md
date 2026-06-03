@@ -1,3 +1,6 @@
+# TG-OnionBox Readme
+
+
 # TG-OnionBox
 
 Anonymous Telegram relay bot running through the Tor network, fully containerized with Docker.
@@ -125,6 +128,14 @@ docker run -d \
   --restart unless-stopped \
   3rnn/tg-onionbox:v1.0
 ```
+
+---
+
+## 🛠️ Troubleshooting
+
+- Tor Bootstrap Stuck: If Tor hangs at 5% or 10%, ensure your VPS allows outbound traffic on ports 80, 443, and 9001-9050.
+- 401 Unauthorized: Double-check your BOT_TOKEN in the .env file.
+- Message Crossing: TG-OnionBox is stateless and uses async task isolation. Each message is processed in its own coroutine, making data crossing architecturally impossible.
 
 ---
 
