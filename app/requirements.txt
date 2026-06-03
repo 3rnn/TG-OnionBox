@@ -1,0 +1,6 @@
+# python-telegram-bot: The official wrapper for Telegram Bot API. 
+# Version 20.x uses asyncio for high performance.
+python-telegram-bot>=20.8
+
+# httpx with socks support: Used to verify our Tor connection securely.
+httpx[socks]>=0.25.0

@@ -1,0 +1,14 @@
+#version: '3.8'
+
+services:
+  onionbox:
+    # Build the image from the current directory (where Dockerfile is located)
+    build: .
+    container_name: tg-onionbox-instance
+    # Ensure the container restarts automatically if it crashes or if the VPS reboots
+    restart: unless-stopped
+    # Load environment variables from the .env file securely
+    env_file:
+      - .env
+    # Note: We do NOT expose any ports to the host machine. 
+    # This ensures zero inbound traffic, maximizing security.
