@@ -126,7 +126,7 @@ docker run -d \
   -e BOT_TOKEN="your_bot_token" \
   -e ADMIN_ID="your_telegram_id" \
   --restart unless-stopped \
-  3rnn/tg-onionbox:v1.0
+  3rnn/tg-onionbox:latest
 ```
 
 ---
